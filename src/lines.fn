@@ -16,13 +16,13 @@ struct lines {
     }
 
     fn joined(self, start usize, end usize) String {
-        var out = ""
+        var out = vec.NewText()
         var index = start
         while index < end {
-            out += self.at(index)
+            out.Add(self.at(index))
             index += 1
         }
-        out
+        out.Take()
     }
 }
 

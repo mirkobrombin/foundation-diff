@@ -22,7 +22,7 @@ struct change {
 fn Apply(old String, patch String) Result<String, String> {
     const source = linesOf(old)
     const parts = linesOf(patch)
-    var out = ""
+    var out = vec.NewText()
     var at usize = 0
     // Holds the lines of the old text that are dealt with.
     var done usize = 0
@@ -52,14 +52,15 @@ fn Apply(old String, patch String) Result<String, String> {
         }
         down = place - change.start if place > change.start else 0
         up = change.start - place if change.start > place else 0
-        out += source.joined(done, place)
+        out.Add(source.joined(done, place))
         change.fresh.Each(fn(at usize, line String) void capture(&out) {
-            out += line
+            out.Add(line)
         })
         done = place + change.old.Len()
     }
     if count == 0 && patch != "" return .Err("patch has no hunks")
-    .Ok(out + source.joined(done, source.all.Len()))
+    out.Add(source.joined(done, source.all.Len()))
+    .Ok(out.Take())
 }
 
 // Finds the place nearest to the one wanted, not before `done`, where the

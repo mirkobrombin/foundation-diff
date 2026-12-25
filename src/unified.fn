@@ -2,10 +2,11 @@ package diff
 
 import std.format
 import std.text
+import vec
 
 // A group of changes with the lines around them.
 struct hunk {
-    body String
+    body vec.Text
     old usize
     fresh usize
     oldCount usize
@@ -25,15 +26,15 @@ struct hunk {
         if kind != .Delete {
             self.freshCount += 1
         }
-        self.body += mark + line
+        self.body.Add(mark + line)
         if !text.EndsWith(line, "\n") {
-            self.body += "\n\\ No newline at end of file\n"
+            self.body.Add("\n\\ No newline at end of file\n")
         }
     }
 
-    fn written(self) String {
+    fn written(&self) String {
         "@@ -" + rangeText(self.old, self.oldCount) + " +" +
-            rangeText(self.fresh, self.freshCount) + " @@\n" + self.body
+            rangeText(self.fresh, self.freshCount) + " @@\n" + self.body.Take()
     }
 }
 
@@ -45,7 +46,13 @@ fn rangeText(start usize, count usize) String {
 }
 
 fn newHunk(old usize, fresh usize) hunk {
-    hunk { body = "" old = old fresh = fresh oldCount = 0 freshCount = 0 }
+    hunk {
+        body = vec.NewText()
+        old = old
+        fresh = fresh
+        oldCount = 0
+        freshCount = 0
+    }
 }
 
 // Writes what changed between two texts in the unified format, which `patch`
@@ -63,10 +70,12 @@ fn Unified(
         left = linesOf(old)
         right = linesOf(fresh)
         context = context
-        out = "--- " + oldName + "\n+++ " + newName + "\n"
+        out = vec.NewText()
         open = newHunk(0, 0)
         started = false
     }
+    work.out.Add("--- " + oldName + "\n")
+    work.out.Add("+++ " + newName + "\n")
     const changes = compared(work.left.all, work.right.all)
     var index usize = 0
     while index < changes.Len() {
@@ -82,7 +91,7 @@ fn Unified(
         }
     }
     work.finish()
-    text.Copy(work.out)
+    work.out.Take()
 }
 
 // A patch that is being written, with the hunk that is still open.
@@ -90,7 +99,7 @@ struct writing {
     left lines
     right lines
     context usize
-    out String
+    out vec.Text
     open hunk
     started bool
 
@@ -103,7 +112,7 @@ struct writing {
     fn finish(&self) void {
         if !self.started return
         const hunk = self.open.written()
-        self.out += hunk
+        self.out.Add(hunk)
         self.started = false
     }
 

@@ -29,7 +29,7 @@ fn Merge(
         theirs = linesOf(theirs)
         oursName = text.Copy(oursName)
         theirsName = text.Copy(theirsName)
-        out = ""
+        out = vec.NewText()
         conflicts = 0
     }
     const left = partners(work.base, work.ours)
@@ -42,14 +42,14 @@ fn Merge(
             break
         }
         const line = work.base.at(next.base)
-        work.out += line
+        work.out.Add(line)
         from = spot {
             base = next.base + 1
             ours = next.ours + 1
             theirs = next.theirs + 1
         }
     }
-    Merged { Text = text.Copy(work.out) Conflicts = work.conflicts }
+    Merged { Text = work.out.Take() Conflicts = work.conflicts }
 }
 
 // Returns for each line of the base where the other side has it, plus one,
@@ -83,7 +83,7 @@ struct merging {
     theirs lines
     oursName String
     theirsName String
-    out String
+    out vec.Text
     conflicts usize
 
     // Finds the next line that all three have, or the end of all.
@@ -112,17 +112,17 @@ struct merging {
         const ours = self.ours.joined(from.ours, next.ours)
         const theirs = self.theirs.joined(from.theirs, next.theirs)
         if ours == theirs || theirs == base {
-            self.out += ours
+            self.out.Add(ours)
             return
         }
         if ours == base {
-            self.out += theirs
+            self.out.Add(theirs)
             return
         }
         const both = "<<<<<<< " + self.oursName + "\n" + ended(ours) +
             "=======\n" + ended(theirs) + ">>>>>>> " + self.theirsName + "\n"
         self.conflicts += 1
-        self.out += both
+        self.out.Add(both)
     }
 }
 
