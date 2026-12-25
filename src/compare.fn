@@ -1,0 +1,336 @@
+package diff
+
+import vec
+
+// Tells what an edit does.
+enum Kind {
+    // Both sides have the same.
+    Keep
+    // Only the old side has it.
+    Delete
+    // Only the new side has it.
+    Insert
+}
+
+// A run of values that share one fate.
+struct Edit {
+    // Holds what happens to them.
+    Kind Kind
+    // Holds where the run starts on the old side.
+    Old usize
+    // Holds where the run starts on the new side.
+    New usize
+    // Holds how many values it has.
+    Count usize
+}
+
+// A part of both sides that is still to be compared.
+struct area {
+    left usize
+    leftEnd usize
+    right usize
+    rightEnd usize
+}
+
+// The place where the shortest way through an area is cut in two. The values
+// between the two points are the same.
+struct cut {
+    left usize
+    right usize
+    leftEnd usize
+    rightEnd usize
+    found bool
+}
+
+struct comparison {
+    old vec.Words
+    fresh vec.Words
+    // Hold 1 for each value that only one side has.
+    gone vec.Words
+    added vec.Words
+
+    fn same(self, left usize, right usize) bool {
+        self.old.At(left) == self.fresh.At(right)
+    }
+
+    // Marks what differs. Areas that are left wait in a list, so that long
+    // texts do not exhaust the stack.
+    fn run(&self) void {
+        var waiting = vec.New<area>()
+        waiting.Push(area {
+            left = 0
+            leftEnd = self.old.Len()
+            right = 0
+            rightEnd = self.fresh.Len()
+        })
+        while true {
+            const next = waiting.Pop() else {
+                return
+            }
+            const area = self.trimmed(next)
+            if area.left == area.leftEnd || area.right == area.rightEnd {
+                self.mark(area)
+                continue
+            }
+            const cut = self.middle(area)
+            waiting.Push(area {
+                left = area.left
+                leftEnd = cut.left
+                right = area.right
+                rightEnd = cut.right
+            })
+            waiting.Push(area {
+                left = cut.leftEnd
+                leftEnd = area.leftEnd
+                right = cut.rightEnd
+                rightEnd = area.rightEnd
+            })
+        }
+    }
+
+    // Leaves out what both sides have at the start and at the end.
+    fn trimmed(self, whole area) area {
+        var out = whole
+        while out.left < out.leftEnd && out.right < out.rightEnd {
+            if !self.same(out.left, out.right) {
+                break
+            }
+            out.left += 1
+            out.right += 1
+        }
+        while out.left < out.leftEnd && out.right < out.rightEnd {
+            if !self.same(out.leftEnd - 1, out.rightEnd - 1) {
+                break
+            }
+            out.leftEnd -= 1
+            out.rightEnd -= 1
+        }
+        out
+    }
+
+    fn mark(&self, area area) void {
+        var index = area.left
+        while index < area.leftEnd {
+            self.gone.Set(index, 1)
+            index += 1
+        }
+        index = area.right
+        while index < area.rightEnd {
+            self.added.Set(index, 1)
+            index += 1
+        }
+    }
+
+    // Finds the middle of the shortest way through an area, from both ends at
+    // once, as Myers describes it.
+    fn middle(self, area area) cut {
+        var ahead = newFront(area, false)
+        var behind = newFront(area, true)
+        var steps usize = 0
+        while true {
+            const first = self.advance(area, &ahead, behind, steps)
+            if first.found return first
+            const second = self.advance(area, &behind, ahead, steps)
+            if second.found return second
+            if steps == patience() return ahead.furthest(area)
+            steps += 1
+        }
+        ahead.furthest(area)
+    }
+
+    // Moves one front a step on, along every diagonal it can reach, and tells
+    // when it meets the other one.
+    fn advance(
+        self,
+        area area,
+        &front front,
+        other front,
+        steps usize
+    ) cut {
+        const width = area.leftEnd - area.left
+        const height = area.rightEnd - area.right
+        // Diagonals are counted from the lowest one, so that none is below
+        // zero. The middle one is where both sides have read as much.
+        var diagonal usize = 0
+        if steps > height {
+            diagonal = (steps - height) % 2 + 1
+        } else {
+            diagonal = height + 1 - steps
+        }
+        var last = height + 1 + steps
+        if steps > width {
+            last = height + 1 + width - (steps - width) % 2
+        }
+        while diagonal <= last {
+            const start = front.start(diagonal)
+            var x = start
+            while x < width && x + height + 1 - diagonal < height {
+                const y = x + height + 1 - diagonal
+                if !self.level(area, x, y, front.backward) {
+                    break
+                }
+                x += 1
+            }
+            front.reach.Set(diagonal, u64.From(x) + 1)
+            const facing = width + height + 2 - diagonal
+            const met = u64.From(x) + other.reach.At(facing)
+            if other.reach.At(facing) > 0 && met > u64.From(width) {
+                return front.cutAt(area, start, x, diagonal)
+            }
+            diagonal += 2
+        }
+        cut { left = 0 right = 0 leftEnd = 0 rightEnd = 0 found = false }
+    }
+
+    fn level(self, area area, x usize, y usize, backward bool) bool {
+        if backward {
+            return self.same(area.leftEnd - 1 - x, area.rightEnd - 1 - y)
+        }
+        self.same(area.left + x, area.right + y)
+    }
+}
+
+// Holds how many steps are tried before a way that may not be the shortest is
+// taken. Texts with fewer differences always get the shortest.
+fn patience() usize {
+    2000
+}
+
+// How far the search from one end has come on each diagonal, plus one so that
+// zero stands for one it has not reached.
+struct front {
+    reach vec.Words
+    height usize
+    backward bool
+
+    // Returns where the way along a diagonal starts: one value to the right
+    // of the diagonal below, or one down from that above.
+    fn start(self, diagonal usize) usize {
+        const below = self.reach.At(diagonal - 1)
+        const above = self.reach.At(diagonal + 1)
+        if below == 0 && above == 0 return 0
+        if below < above return usize.From(above - 1)
+        usize.From(below)
+    }
+
+    fn cutAt(self, area area, start usize, x usize, diagonal usize) cut {
+        const shift = self.height + 1
+        const y = x + shift - diagonal
+        const from = start + shift - diagonal
+        if self.backward {
+            return cut {
+                left = area.leftEnd - x
+                right = area.rightEnd - y
+                leftEnd = area.leftEnd - start
+                rightEnd = area.rightEnd - from
+                found = true
+            }
+        }
+        cut {
+            left = area.left + start
+            right = area.right + from
+            leftEnd = area.left + x
+            rightEnd = area.right + y
+            found = true
+        }
+    }
+
+    // Returns the point that has come furthest.
+    fn furthest(self, area area) cut {
+        const width = area.leftEnd - area.left
+        var best usize = 0
+        var place usize = self.height + 1
+        var diagonal usize = 1
+        while diagonal <= width + self.height + 1 {
+            const reached = usize.From(self.reach.At(diagonal))
+            const shift = self.height + 1
+            // A way may have left the area, on the right or below.
+            const inside = reached > 0 && reached - 1 <= width
+            if inside && reached - 1 + shift >= diagonal {
+                const y = reached - 1 + shift - diagonal
+                if y <= self.height && reached - 1 + y > best {
+                    best = reached - 1 + y
+                    place = diagonal
+                }
+            }
+            diagonal += 1
+        }
+        const x = usize.From(self.reach.At(place)) - 1
+        self.cutAt(area, x, x, place)
+    }
+}
+
+fn newFront(area area, backward bool) front {
+    const width = area.leftEnd - area.left
+    const height = area.rightEnd - area.right
+    var reach = vec.NewWords()
+    reach.Resize(width + height + 3, 0)
+    front { reach = reach height = height backward = backward }
+}
+
+// Finds the fewest values to take out and put in that turn one list into
+// another. Equal numbers stand for equal values. Lists that differ in
+// thousands of places may get a few more than the fewest.
+fn Compare(old vec.Words, fresh vec.Words) vec.Vec<Edit> {
+    var gone = vec.NewWords()
+    gone.Resize(old.Len(), 0)
+    var added = vec.NewWords()
+    added.Resize(fresh.Len(), 0)
+    var work = comparison {
+        old = old.Copy()
+        fresh = fresh.Copy()
+        gone = gone
+        added = added
+    }
+    work.run()
+    editsOf(work)
+}
+
+fn editsOf(work comparison) vec.Vec<Edit> {
+    var out = vec.New<Edit>()
+    var left usize = 0
+    var right usize = 0
+    while left < work.gone.Len() || right < work.added.Len() {
+        const gone = ones(work.gone, left)
+        if gone > 0 {
+            out.Push(
+                Edit { Kind = .Delete Old = left New = right Count = gone }
+            )
+            left += gone
+        }
+        const added = ones(work.added, right)
+        if added > 0 {
+            out.Push(
+                Edit { Kind = .Insert Old = left New = right Count = added }
+            )
+            right += added
+        }
+        var kept usize = 0
+        while left + kept < work.gone.Len() {
+            if work.gone.At(left + kept) == 1 {
+                break
+            }
+            if work.added.At(right + kept) == 1 {
+                break
+            }
+            kept += 1
+        }
+        if kept > 0 {
+            out.Push(
+                Edit { Kind = .Keep Old = left New = right Count = kept }
+            )
+            left += kept
+            right += kept
+        }
+    }
+    out
+}
+
+// Counts the marks from a place on.
+fn ones(marks vec.Words, start usize) usize {
+    var at = start
+    while at < marks.Len() && marks.At(at) == 1 {
+        at += 1
+    }
+    at - start
+}

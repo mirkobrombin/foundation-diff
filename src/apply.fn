@@ -1,0 +1,207 @@
+package diff
+
+import std.format
+import std.parse
+import std.text
+import vec
+
+// The lines a hunk expects and those it puts in their place.
+struct change {
+    old vec.Vec<String>
+    fresh vec.Vec<String>
+    // Holds the line the hunk expects to start at, from zero.
+    start usize
+    // Holds where the hunk ends in the patch.
+    end usize
+}
+
+// Changes a text as a patch in the unified format says, and returns the new
+// text. Hunks may have moved: each is put at the nearest place where all its
+// lines fit. When one fits nowhere, nothing is changed and the error names
+// it. The patch must be about one file.
+fn Apply(old String, patch String) Result<String, String> {
+    const source = linesOf(old)
+    const parts = linesOf(patch)
+    var out = ""
+    var at usize = 0
+    // Holds the lines of the old text that are dealt with.
+    var done usize = 0
+    // Holds how far the last hunk had moved, down or up.
+    var down usize = 0
+    var up usize = 0
+    var count = 0
+    while at < parts.all.Len() {
+        const line = parts.at(at)
+        if !text.StartsWith(line, "@@ ") {
+            if count > 0 && text.StartsWith(line, "--- ") {
+                return .Err("patch is about more than one file")
+            }
+            at += 1
+            continue
+        }
+        count += 1
+        const name = "hunk " + format.I32(count)
+        const change = readHunk(parts, at) else reason {
+            return .Err(name + ": " + reason)
+        }
+        at = change.end
+        var wanted = change.start + down
+        wanted = wanted - up if wanted > up else 0
+        const place = fitting(source, change.old, wanted, done) else {
+            return .Err(name + " does not fit")
+        }
+        down = place - change.start if place > change.start else 0
+        up = change.start - place if change.start > place else 0
+        out += source.joined(done, place)
+        change.fresh.Each(fn(at usize, line String) void capture(&out) {
+            out += line
+        })
+        done = place + change.old.Len()
+    }
+    if count == 0 && patch != "" return .Err("patch has no hunks")
+    .Ok(out + source.joined(done, source.all.Len()))
+}
+
+// Finds the place nearest to the one wanted, not before `done`, where the
+// lines are found.
+fn fitting(
+    source lines,
+    old vec.Vec<String>,
+    wanted usize,
+    done usize
+) Option<usize> {
+    const size = source.all.Len()
+    if old.Len() > size return .None
+    const last = size - old.Len()
+    var away usize = 0
+    while away <= size {
+        if wanted + away <= last && wanted + away >= done {
+            if fits(source, old, wanted + away) return .Some(wanted + away)
+        }
+        if wanted >= away && wanted - away >= done && wanted - away <= last {
+            if fits(source, old, wanted - away) return .Some(wanted - away)
+        }
+        away += 1
+    }
+    .None
+}
+
+fn fits(source lines, old vec.Vec<String>, place usize) bool {
+    var index usize = 0
+    while index < old.Len() {
+        const line = old.At(index, text.Copy) else {
+            return false
+        }
+        if line != source.at(place + index) return false
+        index += 1
+    }
+    true
+}
+
+// A range of lines as the head of a hunk writes it.
+struct extent {
+    start usize
+    count usize
+}
+
+// Reads the range after a sign, such as `-12,3`.
+fn extentAfter(line String, sign String) Option<extent> {
+    const found = text.Find(line, sign) else {
+        return .None
+    }
+    const rest = slice(line, found + 2, text.ByteLen(line))
+    const end = text.Find(rest, " ") else {
+        return .None
+    }
+    const range = slice(rest, 0, end)
+    const comma = text.Find(range, ",") else {
+        const start = parse.Usize(range) else {
+            return .None
+        }
+        return .Some(extent { start = start count = 1 })
+    }
+    const start = parse.Usize(slice(range, 0, comma)) else {
+        return .None
+    }
+    const count = parse.Usize(slice(range, comma + 1, end)) else {
+        return .None
+    }
+    .Some(extent { start = start count = count })
+}
+
+fn readHunk(parts lines, at usize) Result<change, String> {
+    const head = parts.at(at)
+    const old = extentAfter(head, " -") else {
+        return .Err("bad range")
+    }
+    const fresh = extentAfter(head, " +") else {
+        return .Err("bad range")
+    }
+    var out = change {
+        old = vec.New<String>()
+        fresh = vec.New<String>()
+        start = old.start
+        end = at + 1
+    }
+    // An empty range is placed after its line and any other at it.
+    if old.count > 0 {
+        if old.start == 0 return .Err("bad range")
+        out.start -= 1
+    }
+    while out.old.Len() < old.count || out.fresh.Len() < fresh.count {
+        if out.end >= parts.all.Len() return .Err("ends too early")
+        const line = parts.at(out.end)
+        const taken = takeLine(&out, line)
+        if !taken return .Err("has a line of no kind")
+        out.end += 1
+        // This line tells that the one before has no line feed.
+        if text.StartsWith(parts.at(out.end), "\\") {
+            cutFeed(&out, line)
+            out.end += 1
+        }
+    }
+    if out.old.Len() > old.count || out.fresh.Len() > fresh.count {
+        return .Err("has more lines than it says")
+    }
+    .Ok(out)
+}
+
+fn takeLine(&into change, line String) bool {
+    const mark = byteAt(line, 0)
+    const rest = slice(line, 1, text.ByteLen(line))
+    // Some editors take the blank of an empty line away.
+    if mark == 10 {
+        into.old.Push("\n")
+        into.fresh.Push("\n")
+        return true
+    }
+    if mark != 32 && mark != 43 && mark != 45 return false
+    if mark != 43 {
+        into.old.Push(text.Copy(rest))
+    }
+    if mark != 45 {
+        into.fresh.Push(text.Copy(rest))
+    }
+    true
+}
+
+fn cutFeed(&into change, line String) void {
+    const mark = byteAt(line, 0)
+    if mark != 43 {
+        cutLast(&into.old)
+    }
+    if mark != 45 {
+        cutLast(&into.fresh)
+    }
+}
+
+fn cutLast(&lines vec.Vec<String>) void {
+    const line = lines.Pop() else {
+        return
+    }
+    if text.EndsWith(line, "\n") {
+        lines.Push(slice(line, 0, text.ByteLen(line) - 1))
+    } else {
+        lines.Push(text.Copy(line))
+    }
+}

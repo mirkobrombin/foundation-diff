@@ -1,0 +1,152 @@
+package diff
+
+import std.text
+import unicode
+import vec
+
+// The lines of a text, each with its line feed.
+struct lines {
+    all vec.Vec<String>
+
+    fn at(self, index usize) String {
+        const line = self.all.At(index, text.Copy) else {
+            return ""
+        }
+        line
+    }
+
+    fn joined(self, start usize, end usize) String {
+        var out = ""
+        var index = start
+        while index < end {
+            out += self.at(index)
+            index += 1
+        }
+        out
+    }
+}
+
+fn slice(value String, start u64, end u64) String {
+    const part = text.Slice(value, start, end) else {
+        return ""
+    }
+    part
+}
+
+fn byteAt(value String, at u64) u64 {
+    const code = text.ByteAt(value, at) else {
+        return 0
+    }
+    code
+}
+
+fn linesOf(value String) lines {
+    const size = text.ByteLen(value)
+    var all = vec.New<String>()
+    var start u64 = 0
+    var at u64 = 0
+    while at < size {
+        at += 1
+        if byteAt(value, at - 1) == 10 {
+            all.Push(slice(value, start, at))
+            start = at
+        }
+    }
+    if start < size {
+        all.Push(slice(value, start, size))
+    }
+    lines { all = all }
+}
+
+// Gives equal texts equal numbers.
+struct numbering {
+    known vec.Map<u64>
+
+    fn of(&self, parts vec.Vec<String>) vec.Words {
+        var out = vec.NewWords()
+        var index usize = 0
+        while index < parts.Len() {
+            const part = parts.At(index, text.Copy) else {
+                return out
+            }
+            out.Push(self.number(part))
+            index += 1
+        }
+        out
+    }
+
+    fn number(&self, part String) u64 {
+        const next = u64.From(self.known.Len())
+        match self.known.At(part, sameNumber) {
+            Some(number): number
+            None: {
+                discard self.known.Set(text.Copy(part), next)
+                next
+            }
+        }
+    }
+}
+
+fn sameNumber(value u64) u64 {
+    value
+}
+
+fn compared(old vec.Vec<String>, fresh vec.Vec<String>) vec.Vec<Edit> {
+    var numbers = numbering { known = vec.NewMap<u64>() }
+    const left = numbers.of(old)
+    const right = numbers.of(fresh)
+    Compare(left, right)
+}
+
+// Compares two texts line by line. The places and counts of the edits are
+// those of lines.
+fn Lines(old String, fresh String) vec.Vec<Edit> {
+    compared(linesOf(old).all, linesOf(fresh).all)
+}
+
+// A piece of text with what happens to it.
+struct Piece {
+    // Holds what happens to the text.
+    Kind Kind
+    // Holds the text.
+    Text String
+}
+
+// Compares two texts word by word, to show what changed inside a line. The
+// pieces that are kept or deleted make the old text, those kept or inserted
+// the new one.
+fn Words(old String, fresh String) vec.Vec<Piece> {
+    const left = unicode.Words(old)
+    const right = unicode.Words(fresh)
+    var out = vec.New<Piece>()
+    compared(left, right).Each(
+        fn(at usize, change Edit) void capture(left, right, &out) {
+            var part = ""
+            var index usize = 0
+            while index < change.Count {
+                part += wordAt(change, index, left, right)
+                index += 1
+            }
+            out.Push(Piece { Kind = change.Kind Text = part })
+        }
+    )
+    out
+}
+
+fn wordAt(
+    change Edit,
+    index usize,
+    left vec.Vec<String>,
+    right vec.Vec<String>
+) String {
+    if change.Kind == .Insert {
+        const word = right.At(change.New + index, text.Copy) else {
+            return ""
+        }
+        return word
+    }
+    const word = left.At(change.Old + index, text.Copy) else {
+        return ""
+    }
+    word
+}

@@ -1,0 +1,132 @@
+package diff
+
+import std.text
+import vec
+
+// What became of two sets of changes to one text.
+struct Merged {
+    // Holds the text with both sets of changes.
+    Text String
+    // Counts the places where they contradict each other. The text holds
+    // both sides there, between marks.
+    Conflicts usize
+}
+
+// Brings the changes of two sides to one text together. Where only one side
+// changed something, or both did the same, that is taken. Where they
+// contradict each other both are kept between marks, as version control shows
+// them, with the names of the sides.
+fn Merge(
+    base String,
+    ours String,
+    theirs String,
+    oursName String,
+    theirsName String
+) Merged {
+    var work = merging {
+        base = linesOf(base)
+        ours = linesOf(ours)
+        theirs = linesOf(theirs)
+        oursName = text.Copy(oursName)
+        theirsName = text.Copy(theirsName)
+        out = ""
+        conflicts = 0
+    }
+    const left = partners(work.base, work.ours)
+    const right = partners(work.base, work.theirs)
+    var from = spot { base = 0 ours = 0 theirs = 0 }
+    while true {
+        const next = work.meeting(from, left, right)
+        work.settle(from, next)
+        if next.base == work.base.all.Len() {
+            break
+        }
+        const line = work.base.at(next.base)
+        work.out += line
+        from = spot {
+            base = next.base + 1
+            ours = next.ours + 1
+            theirs = next.theirs + 1
+        }
+    }
+    Merged { Text = text.Copy(work.out) Conflicts = work.conflicts }
+}
+
+// Returns for each line of the base where the other side has it, plus one,
+// or zero when it does not.
+fn partners(base lines, side lines) vec.Words {
+    var out = vec.NewWords()
+    out.Resize(base.all.Len(), 0)
+    compared(base.all, side.all).Each(
+        fn(at usize, change Edit) void capture(&out) {
+            var index usize = 0
+            while change.Kind == .Keep && index < change.Count {
+                const place = change.New + index
+                out.Set(change.Old + index, u64.From(place) + 1)
+                index += 1
+            }
+        }
+    )
+    out
+}
+
+// A place in all three texts.
+struct spot {
+    base usize
+    ours usize
+    theirs usize
+}
+
+struct merging {
+    base lines
+    ours lines
+    theirs lines
+    oursName String
+    theirsName String
+    out String
+    conflicts usize
+
+    // Finds the next line that all three have, or the end of all.
+    fn meeting(self, from spot, left vec.Words, right vec.Words) spot {
+        var at = from.base
+        while at < self.base.all.Len() {
+            if left.At(at) > 0 && right.At(at) > 0 {
+                return spot {
+                    base = at
+                    ours = usize.From(left.At(at) - 1)
+                    theirs = usize.From(right.At(at) - 1)
+                }
+            }
+            at += 1
+        }
+        spot {
+            base = at
+            ours = self.ours.all.Len()
+            theirs = self.theirs.all.Len()
+        }
+    }
+
+    // Writes the part between two meetings.
+    fn settle(&self, from spot, next spot) void {
+        const base = self.base.joined(from.base, next.base)
+        const ours = self.ours.joined(from.ours, next.ours)
+        const theirs = self.theirs.joined(from.theirs, next.theirs)
+        if ours == theirs || theirs == base {
+            self.out += ours
+            return
+        }
+        if ours == base {
+            self.out += theirs
+            return
+        }
+        const both = "<<<<<<< " + self.oursName + "\n" + ended(ours) +
+            "=======\n" + ended(theirs) + ">>>>>>> " + self.theirsName + "\n"
+        self.conflicts += 1
+        self.out += both
+    }
+}
+
+fn ended(part String) String {
+    if part == "" || text.EndsWith(part, "\n") return text.Copy(part)
+    part + "\n"
+}

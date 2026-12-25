@@ -1,0 +1,53 @@
+package diff
+
+test "a patch has the form that patch reads" {
+    const old = "a\nb\nc\nd\ne\nf\ng\nh\n"
+    const fresh = "a\nB\nc\nd\ne\nf\ng\nh"
+    expect(
+        Unified("old.txt", "new.txt", old, fresh, 1) ==
+        "--- old.txt\n+++ new.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n" +
+        "@@ -7,2 +7,2 @@\n g\n-h\n+h\n\\ No newline at end of file\n"
+    )
+    expect(Unified("a", "b", old, old, 3) == "")
+    expect(
+        Unified("a", "b", "", "x\n", 3) == "--- a\n+++ b\n@@ -0,0 +1 @@\n+x\n"
+    )
+    expect(
+        Unified("a", "b", "x\n", "", 3) == "--- a\n+++ b\n@@ -1 +0,0 @@\n-x\n"
+    )
+}
+
+test "a hunk is found where its lines have gone" {
+    const patch = Unified("a", "b", "1\n2\n3\n", "1\ntwo\n3\n", 1)
+    const moved = Apply("x\ny\n1\n2\n3\n", patch) else reason {
+        panic(reason)
+    }
+    expect(moved == "x\ny\n1\ntwo\n3\n")
+}
+
+test "a patch that does not fit changes nothing" {
+    const wrong = [
+        "nothing", "@@ -1 +1 @@\n-b\n+c\n", "@@ -1,2 +1 @@\n-a\n",
+        "@@ x @@\n", "@@ -1 +1 @@\n?a\n", "@@ -0 +1 @@\n-a\n+b\n",
+        "@@ -1 +1 @@\n-a\n+b\n--- c\n+++ c\n@@ -1 +1 @@\n-b\n+c\n"
+    ]
+    for patch in wrong {
+        match Apply("a\n", patch) {
+            Ok(changed): panic("applied " + patch)
+            Err(reason): expect(reason != "")
+        }
+    }
+    const same = Apply("a\n", "") else reason {
+        panic(reason)
+    }
+    expect(same == "a\n")
+}
+
+test "sides that contradict are both kept" {
+    const got = Merge("a\nb\nc\n", "a\nX\nc\n", "a\nY\nc", "mine", "yours")
+    expect(got.Conflicts == 1)
+    expect(
+        got.Text ==
+        "a\n<<<<<<< mine\nX\nc\n=======\nY\nc\n>>>>>>> yours\n"
+    )
+}

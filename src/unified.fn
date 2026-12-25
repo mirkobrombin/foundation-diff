@@ -1,0 +1,148 @@
+package diff
+
+import std.format
+import std.text
+
+// A group of changes with the lines around them.
+struct hunk {
+    body String
+    old usize
+    fresh usize
+    oldCount usize
+    freshCount usize
+
+    fn add(&self, kind Kind, line String) void {
+        var mark = " "
+        if kind == .Delete {
+            mark = "-"
+        }
+        if kind == .Insert {
+            mark = "+"
+        }
+        if kind != .Insert {
+            self.oldCount += 1
+        }
+        if kind != .Delete {
+            self.freshCount += 1
+        }
+        self.body += mark + line
+        if !text.EndsWith(line, "\n") {
+            self.body += "\n\\ No newline at end of file\n"
+        }
+    }
+
+    fn written(self) String {
+        "@@ -" + rangeText(self.old, self.oldCount) + " +" +
+            rangeText(self.fresh, self.freshCount) + " @@\n" + self.body
+    }
+}
+
+// Writes a range of lines. An empty one is placed after the line before it.
+fn rangeText(start usize, count usize) String {
+    if count == 0 return format.Usize(start) + ",0"
+    if count == 1 return format.Usize(start + 1)
+    format.Usize(start + 1) + "," + format.Usize(count)
+}
+
+fn newHunk(old usize, fresh usize) hunk {
+    hunk { body = "" old = old fresh = fresh oldCount = 0 freshCount = 0 }
+}
+
+// Writes what changed between two texts in the unified format, which `patch`
+// and `git apply` read, with some lines of context around every change. Equal
+// texts give an empty one.
+fn Unified(
+    oldName String,
+    newName String,
+    old String,
+    fresh String,
+    context usize
+) String {
+    if old == fresh return ""
+    var work = writing {
+        left = linesOf(old)
+        right = linesOf(fresh)
+        context = context
+        out = "--- " + oldName + "\n+++ " + newName + "\n"
+        open = newHunk(0, 0)
+        started = false
+    }
+    const changes = compared(work.left.all, work.right.all)
+    var index usize = 0
+    while index < changes.Len() {
+        const change = changes.At(index, sameEdit) else {
+            break
+        }
+        index += 1
+        if change.Kind == .Keep {
+            work.keep(change, index == changes.Len())
+        } else {
+            work.begin(change.Old, change.New)
+            work.add(change, 0, change.Count)
+        }
+    }
+    work.finish()
+    text.Copy(work.out)
+}
+
+// A patch that is being written, with the hunk that is still open.
+struct writing {
+    left lines
+    right lines
+    context usize
+    out String
+    open hunk
+    started bool
+
+    fn begin(&self, old usize, fresh usize) void {
+        if self.started return
+        self.open = newHunk(old, fresh)
+        self.started = true
+    }
+
+    fn finish(&self) void {
+        if !self.started return
+        const hunk = self.open.written()
+        self.out += hunk
+        self.started = false
+    }
+
+    // Adds lines that both sides have, as far as they are context. Too many
+    // of them part two hunks.
+    fn keep(&self, change Edit, last bool) void {
+        const count = change.Count
+        if self.started && !last && count <= self.context * 2 {
+            self.add(change, 0, count)
+            return
+        }
+        var shown = self.context
+        if shown > count {
+            shown = count
+        }
+        if self.started {
+            self.add(change, 0, shown)
+            self.finish()
+        }
+        if !last {
+            const from = count - shown
+            self.begin(change.Old + from, change.New + from)
+            self.add(change, from, count)
+        }
+    }
+
+    fn add(&self, change Edit, from usize, end usize) void {
+        var index = from
+        while index < end {
+            var line = self.left.at(change.Old + index)
+            if change.Kind == .Insert {
+                line = self.right.at(change.New + index)
+            }
+            self.open.add(change.Kind, line)
+            index += 1
+        }
+    }
+}
+
+fn sameEdit(change Edit) Edit {
+    change
+}

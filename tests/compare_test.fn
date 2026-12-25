@@ -1,0 +1,147 @@
+package diff
+
+import vec
+
+// Draws small numbers that are always the same.
+struct draw {
+    state u64
+
+    fn below(&self, limit u64) u64 {
+        const next = (self.state * 1103515245 + 12345) % 2147483648
+        self.state = next
+        (next >> 8) % limit
+    }
+
+    fn list(&self, longest u64, kinds u64) vec.Words {
+        var out = vec.NewWords()
+        var left = self.below(longest + 1)
+        while left > 0 {
+            out.Push(self.below(kinds))
+            left -= 1
+        }
+        out
+    }
+}
+
+// Counts the longest list both sides hold, the slow and sure way.
+fn common(old vec.Words, fresh vec.Words) usize {
+    var row = vec.NewWords()
+    row.Resize(fresh.Len() + 1, 0)
+    var left usize = 0
+    while left < old.Len() {
+        var corner u64 = 0
+        var right usize = 0
+        while right < fresh.Len() {
+            const above = row.At(right + 1)
+            var best = above
+            if row.At(right) > best {
+                best = row.At(right)
+            }
+            if old.At(left) == fresh.At(right) {
+                best = corner + 1
+            }
+            row.Set(right + 1, best)
+            corner = above
+            right += 1
+        }
+        left += 1
+    }
+    usize.From(row.At(fresh.Len()))
+}
+
+// Checks that the edits turn one list into the other, and returns how many
+// values they keep.
+fn followed(old vec.Words, fresh vec.Words) usize {
+    var left usize = 0
+    var right usize = 0
+    var kept usize = 0
+    Compare(old, fresh).Each(
+        fn(at usize, change Edit) void capture(
+            old,
+            fresh,
+            &left,
+            &right,
+            &kept
+        ) {
+            expect(change.Old == left && change.New == right)
+            expect(change.Count > 0)
+            if change.Kind == .Keep {
+                var index usize = 0
+                while index < change.Count {
+                    const other = fresh.At(right + index)
+                    expect(old.At(left + index) == other)
+                    index += 1
+                }
+                kept += change.Count
+            }
+            if change.Kind != .Insert {
+                left += change.Count
+            }
+            if change.Kind != .Delete {
+                right += change.Count
+            }
+        }
+    )
+    expect(left == old.Len() && right == fresh.Len())
+    kept
+}
+
+test "edits are the fewest there can be" {
+    var draw = draw { state = 17 }
+    var left = 3000
+    while left > 0 {
+        const kinds = draw.below(6) + 1
+        const old = draw.list(14, kinds)
+        const fresh = draw.list(14, kinds)
+        expect(followed(old, fresh) == common(old, fresh))
+        left -= 1
+    }
+    left = 20
+    while left > 0 {
+        const old = draw.list(200, 9)
+        const fresh = draw.list(200, 9)
+        expect(followed(old, fresh) == common(old, fresh))
+        left -= 1
+    }
+}
+
+test "long lists without anything in common are compared too" {
+    var old = vec.NewWords()
+    var fresh = vec.NewWords()
+    var index u64 = 0
+    while index < 6000 {
+        old.Push(index)
+        // One value in a hundred is on both sides.
+        if index % 100 == 0 {
+            fresh.Push(index)
+        } else {
+            fresh.Push(index + 10000)
+        }
+        index += 1
+    }
+    expect(followed(old, fresh) > 0)
+}
+
+fn shown(pieces vec.Vec<Piece>) String {
+    var out = ""
+    pieces.Each(fn(at usize, piece Piece) void capture(&out) {
+        match piece.Kind {
+            Keep: {
+                out += piece.Text
+            }
+            Delete: {
+                out += "[-" + piece.Text + "-]"
+            }
+            Insert: {
+                out += "{+" + piece.Text + "+}"
+            }
+        }
+    })
+    out
+}
+
+test "words are compared inside a line" {
+    const pieces = Words("the quick fox, può", "the slow fox può")
+    expect(shown(pieces) == "the [-quick-]{+slow+} fox[-,-] può")
+    expect(Words("", "").Len() == 0 && shown(Words("", "a")) == "{+a+}")
+}

@@ -1,0 +1,8 @@
+format foundation.lock/v1
+root diff 0.1.0
+target linux
+package unicode 0.1.1 sha256:cd34160d97226f1e00af111a4081f808208a9c595d3edd0679edb923de12a570 registry foundation
+package vec 0.1.0 sha256:0a6ca78361aa52b02deac14d8be38e3042fb61d44c68bacd27f7d74674c02c35 registry foundation
+edge diff unicode
+edge diff vec
+edge unicode vec

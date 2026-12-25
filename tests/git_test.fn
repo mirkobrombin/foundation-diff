@@ -1,0 +1,134 @@
+package diff
+
+import std.bytes
+import std.fs
+import std.parse
+import std.text
+import vec
+
+struct cases {
+    data own bytes.Bytes
+    size u64
+    at u64
+
+    fn take(&self, size u64) String {
+        const part = self.data.Slice(self.at, self.at + size) else {
+            panic("cases are cut short")
+        }
+        self.at += size
+        const out = part.Text() else {
+            panic("case is not text")
+        }
+        out
+    }
+
+    fn line(&self) String {
+        var out = ""
+        while true {
+            const next = self.take(1)
+            if next == "\n" return out
+            out += next
+        }
+        out
+    }
+}
+
+fn openCases() cases {
+    const data = fs.ReadBytesSync("testdata/git.bin", 4194304) else {
+        panic("cannot read the cases")
+    }
+    const size = data.Len() else {
+        panic("length")
+    }
+    cases { data = data size = size at = 0 }
+}
+
+// Visits the parts of every case of a kind.
+fn eachCase(kind String, visit fn(vec.Vec<String>) void) i32 {
+    var from = openCases()
+    var seen = 0
+    while from.at < from.size {
+        const head = from.line()
+        const words = linesOf(spaced(head))
+        var parts = vec.New<String>()
+        var index usize = 1
+        while index < words.all.Len() {
+            const word = words.at(index)
+            const digits = slice(word, 0, text.ByteLen(word) - 1)
+            const size = parse.U64(digits) else {
+                panic("size " + word)
+            }
+            parts.Push(from.take(size))
+            index += 1
+        }
+        if words.at(0) == kind + "\n" {
+            visit(parts)
+            seen += 1
+        }
+    }
+    seen
+}
+
+// Puts every word on a line of its own.
+fn spaced(value String) String {
+    var out = ""
+    var at u64 = 0
+    while at < text.ByteLen(value) {
+        const next = slice(value, at, at + 1)
+        out += "\n" if next == " " else next
+        at += 1
+    }
+    out + "\n"
+}
+
+fn part(parts vec.Vec<String>, index usize) String {
+    const found = parts.At(index, text.Copy) else {
+        panic("missing part")
+    }
+    found
+}
+
+fn applied(old String, patch String) String {
+    const out = Apply(old, patch) else reason {
+        panic(reason + "\n" + patch)
+    }
+    out
+}
+
+test "patches of git are applied" {
+    const seen = eachCase("patch", fn(parts vec.Vec<String>) void {
+        const old = part(parts, 0)
+        const fresh = part(parts, 2)
+        expect(applied(old, part(parts, 1)) == fresh)
+        // The patches written here lead to the same text.
+        for context in [0, 1, 3] {
+            const lines = usize.From(context) else {
+                panic("context")
+            }
+            const patch = Unified("a", "b", old, fresh, lines)
+            expect(applied(old, patch) == fresh)
+        }
+    })
+    expect(seen > 380)
+}
+
+test "merges are those of git" {
+    const seen = eachCase("merge", fn(parts vec.Vec<String>) void {
+        const got = Merge(
+            part(parts, 0),
+            part(parts, 1),
+            part(parts, 2),
+            "ours",
+            "theirs"
+        )
+        const want = part(parts, 3)
+        if want == "" {
+            expect(got.Conflicts > 0)
+            return
+        }
+        if got.Text != want || got.Conflicts > 0 {
+            panic("got\n" + got.Text + "\nnot\n" + want)
+        }
+    })
+    expect(seen == 400)
+}
